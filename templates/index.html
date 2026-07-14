@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ModalFit &mdash; SE &middot; XRR &middot; QCM &middot; NR Model Fitting</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<!-- Plotly.js: full matplotlib-quality interactive charts in the browser -->
+<script src="{{ url_for('static', filename='js/plotly.min.js') }}"></script>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ════════════════════ TOP BAR ════════════════════ -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">SF</span>
+      <div class="brand-text">
+        <span class="brand-name">ModalFit</span>
+        <span class="brand-sub">SE &middot; XRR &middot; QCM &middot; NR</span>
+      </div>
+    </div>
+
+    <div class="topbar-model">
+      <span class="model-label">Model</span>
+      <span class="model-name" id="model-name">No model loaded</span>
+      <button class="btn btn-ghost" id="btn-load-model">Load model&hellip;</button>
+      <button class="btn btn-ghost" id="btn-open-builder">Build model&hellip;</button>
+      <input type="file" id="file-model" accept=".json" hidden>
+      <button class="btn btn-ghost" id="btn-reset-model" disabled>Reset</button>
+      <button class="btn btn-ghost" id="btn-export-model" disabled>Export JSON</button>
+      <button class="btn btn-accent" id="btn-save-model" disabled>Save model&hellip;</button>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="btn btn-accent" id="btn-open-datafed">DataFed&hellip;</button>
+    </div>
+  </header>
+
+  <!-- ════════════════════ MAIN LAYOUT ════════════════════ -->
+  <main class="layout">
+
+    <!-- ── LEFT RAIL: techniques + data + settings ── -->
+    <aside class="rail rail-left">
+      <section class="panel">
+        <h2 class="panel-title">Techniques</h2>
+        <div id="technique-list" class="technique-list"><!-- JS populated --></div>
+      </section>
+
+      <section class="panel">
+        <h2 class="panel-title">Substrate</h2>
+        <div class="field-row">
+          <select id="substrate-select" class="select">
+            <option value="">Select substrate&hellip;</option>
+          </select>
+        </div>
+        <p class="hint" id="substrate-hint">Swap the support structure without touching your deposited film layers.</p>
+        <button class="btn btn-secondary btn-block" id="btn-apply-substrate" disabled>Apply substrate</button>
+      </section>
+
+      <section class="panel">
+        <h2 class="panel-title">Co-refine weights</h2>
+        <div id="weight-list" class="weight-list"><!-- JS populated --></div>
+      </section>
+    </aside>
+
+    <!-- ── CENTER: tabbed Plotly plots ── -->
+    <section class="center">
+
+      <!-- Tab strip -->
+      <div class="plot-tabs" id="plot-tabs"><!-- JS populated --></div>
+
+      <!-- Tab content: one Plotly div per technique, shown/hidden by active tab -->
+      <div class="plot-area" id="plot-area">
+        <div class="empty-state" id="empty-state">
+          <p class="hint">Loading&hellip;</p>
+        </div>
+      </div>
+
+      <!-- Fit bar at the bottom -->
+      <div class="fit-bar">
+        <select id="algorithm-select" class="select"></select>
+        <div class="dream-extra" id="dream-extra" hidden>
+          <label>walkers <input type="number" id="n-walkers" value="32" min="4" class="num-mini"></label>
+          <label>steps   <input type="number" id="n-steps"   value="500" min="50" class="num-mini"></label>
+        </div>
+        <button class="btn btn-accent" id="btn-run-fit">Run refinement</button>
+        <span class="chi2-readout" id="chi2-readout">&chi;&sup2; &mdash;</span>
+        <span class="fit-status" id="fit-status"></span>
+      </div>
+
+      <div class="fit-log" id="fit-log" hidden></div>
+    </section>
+
+    <!-- ── RIGHT RAIL: stack diagram + parameter table ── -->
+    <aside class="rail rail-right">
+      <section class="panel">
+        <h2 class="panel-title">Stack</h2>
+        <div id="stack-diagram" class="stack-diagram"><!-- JS populated --></div>
+      </section>
+
+      <section class="panel panel-grow">
+        <div class="panel-title-row">
+          <h2 class="panel-title">Parameters</h2>
+          <div class="param-toolbar">
+            <button class="btn btn-mini" id="btn-vary-all">All</button>
+            <button class="btn btn-mini" id="btn-vary-none">None</button>
+          </div>
+        </div>
+        <div id="param-table" class="param-table"><!-- JS populated --></div>
+      </section>
+
+      <section class="panel" id="panel-molecular" hidden>
+        <h2 class="panel-title">Molecular formulae <span class="panel-title-sub">(XRR / NR)</span></h2>
+        <div id="molecular-table" class="molecular-table"><!-- JS populated --></div>
+      </section>
+    </aside>
+
+  </main>
+</div>
+
+<!-- ════════════════════ FULLSCREEN OVERLAY ════════════════════ -->
+<!-- Plotly div gets moved here when the user clicks Fullscreen  -->
+<div id="fullscreen-overlay" hidden>
+  <div class="fullscreen-header">
+    <span class="fullscreen-title" id="fullscreen-title"></span>
+    <button class="btn btn-ghost" id="btn-fullscreen-close">✕ Exit fullscreen</button>
+  </div>
+  <div id="fullscreen-plot"></div>
+</div>
+
+<!-- ════════════════════ DATA UPLOAD MODAL ════════════════════ -->
+<div class="modal-overlay" id="modal-data-upload" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Load experimental data &mdash; <span id="data-modal-tech"></span></h3>
+      <button class="modal-close" data-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="hint" id="data-modal-hint"></p>
+      <input type="file" id="data-modal-file" multiple>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" data-close>Cancel</button>
+      <button class="btn btn-accent" id="btn-data-modal-load">Load</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════ SAVE MODEL MODAL ════════════════════ -->
+<div class="modal-overlay" id="modal-save-model" hidden>
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Save refined model</h3>
+      <button class="modal-close" data-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">Choose how to save the current model parameters after refinement.</p>
+      <div class="save-options">
+        <button class="btn btn-accent btn-block" id="btn-save-local">
+          ⬇ Save JSON locally
+        </button>
+        <div class="save-divider">or</div>
+        <div id="save-datafed-section">
+          <label class="field-label">DataFed Sample ID</label>
+          <input type="text" id="save-datafed-sample-id" class="text-input" placeholder="e.g. d/525685214">
+          <p class="hint" style="margin-top:4px">A new dated record will be created as a child of the sample root. Previous versions are kept.</p>
+          <button class="btn btn-accent btn-block" id="btn-save-datafed" style="margin-top:8px">
+            ↑ Push to DataFed
+          </button>
+        </div>
+      </div>
+      <div id="save-log" class="datafed-log" hidden></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" data-close>Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════ DATAFED MODAL ════════════════════ -->
+<div class="modal-overlay" id="modal-datafed" hidden>
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <h3>DataFed &mdash; fetch sample data</h3>
+      <button class="modal-close" data-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <p class="hint">Enter or scan a Sample ID. All linked SE / XRR / QCM / NR experiment data is fetched and loaded automatically.</p>
+      <div class="field-row">
+        <label class="field-label">Sample ID</label>
+        <input type="text" id="datafed-sample-id" placeholder="e.g. d/525685214" class="text-input">
+        <button class="btn btn-ghost" id="btn-scan-qr">Scan QR&hellip;</button>
+        <input type="file" id="qr-file-input" accept="image/*" hidden>
+        <button class="btn btn-accent" id="btn-datafed-scan">Fetch sample</button>
+      </div>
+      <div id="datafed-tree" class="datafed-tree"></div>
+      <div id="datafed-log" class="datafed-log" hidden></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" data-close>Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-stack" id="toast-stack"></div>
+
+<!-- ════════════════════ MODEL BUILDER MODAL ════════════════════ -->
+<!-- Full-window overlay containing the builder as an iframe so it
+     stays self-contained and doesn't pollute the main app's scope. -->
+<div id="modal-builder" hidden>
+  <div class="builder-modal-header">
+    <span>Slab Model Builder</span>
+    <button class="btn btn-ghost" id="btn-builder-close">✕ Close</button>
+  </div>
+  <iframe id="builder-frame"
+    src="/static/model_builder.html"
+    title="Slab Model Builder"
+    sandbox="allow-scripts allow-same-origin allow-downloads allow-forms allow-modals">
+  </iframe>
+</div>
+
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
